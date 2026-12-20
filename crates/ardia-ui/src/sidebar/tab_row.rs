@@ -32,6 +32,7 @@ use crate::sidebar::drag_motion;
 use crate::sidebar::hover_card;
 use crate::sidebar::list_motion;
 use crate::sidebar::row_look::{self, RowFill};
+use crate::sidebar::tab_press;
 use crate::window::chrome::{Chrome, TabDrag, tab_title};
 
 pub const ROW_GROUP: &str = "tab-row";
@@ -187,57 +188,19 @@ pub(crate) fn row_title_label(
         .into_any_element()
 }
 
-pub fn holds_selection(c: &Chrome, tab: &TabId) -> bool {
-    let selection = &c.window.chrome.selection;
-    selection.len() > 1 && selection.contains(tab)
-}
-
 pub(crate) fn shows_another_split(c: &Chrome, tab: &TabId) -> bool {
     c.active
         .and_then(|active| c.state.split_of(active.id.as_str()))
         .is_some_and(|split| !split.contains(tab.as_str()))
 }
 
-pub(crate) fn plain_press(event: &MouseDownEvent, clicks: usize) -> bool {
-    let m = event.modifiers;
-    clicks < 2 && !m.platform && !m.control && !m.shift && !m.alt
-}
-
 pub(crate) fn tab_press_target(tab: &TabId) -> String {
     format!("tab-clicks:{}", tab.as_str())
 }
 
-pub(crate) fn pick_on_click(
+fn press(
     c: &Chrome,
     tab: &Tab,
-) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static {
-    let emit = c.emit.clone();
-    let id = tab.id.clone();
-    move |event, window, cx| {
-        if let gpui::ClickEvent::Mouse(click) = event
-            && !plain_press(
-                &click.down,
-                crate::click_chain::click(&tab_press_target(&id), event, window),
-            )
-        {
-            return;
-        }
-        emit.send(
-            Msg::PickTab {
-                tab: id.clone(),
-                toggle: false,
-                range: false,
-            },
-            window,
-            cx,
-        );
-    }
-}
-
-fn pick(
-    c: &Chrome,
-    tab: &Tab,
-    defer_pick: bool,
 ) -> impl Fn(&MouseDownEvent, &mut gpui::Window, &mut gpui::App) + 'static {
     let emit = c.emit.clone();
     let id = tab.id.clone();
@@ -246,37 +209,63 @@ fn pick(
     move |event, window, cx| {
         hover_card::dismiss(&key, window, cx);
         let clicks = crate::click_chain::down(&tab_press_target(&id), event, window);
-        let deferred = defer_pick && plain_press(event, clicks);
         let toggle = event.modifiers.platform || event.modifiers.control;
         crate::press_telemetry::note_press_started(
             id.as_str(),
-            !deferred && clicks < 2 && !toggle && !event.modifiers.shift && !was_active,
+            clicks < 2 && !toggle && !event.modifiers.shift && !was_active,
             window.is_window_active(),
         );
-        if deferred {
-            return;
-        }
         if clicks == 2 {
             emit.send(Msg::Rename(Some(RenameTarget::Tab(id.clone()))), window, cx);
             return;
         }
-        if event.modifiers.alt
-            && event.modifiers.shift
-            && !crate::keybindings::primary_held(&event.modifiers)
-        {
+        tab_press::hold(&id, event, window);
+    }
+}
+
+fn pick(
+    c: &Chrome,
+    tab: &Tab,
+) -> impl Fn(&gpui::MouseUpEvent, &mut gpui::Window, &mut gpui::App) + 'static {
+    let emit = c.emit.clone();
+    let id = tab.id.clone();
+    tab_press::on_release(tab.id.clone(), move |m, _, window, cx| {
+        if m.alt && m.shift && !crate::keybindings::primary_held(&m) {
             emit.send(Msg::PickTabIntoGroup(id.clone()), window, cx);
             return;
         }
         emit.send(
             Msg::PickTab {
                 tab: id.clone(),
-                toggle,
-                range: event.modifiers.shift,
+                toggle: m.platform || m.control,
+                range: m.shift,
             },
             window,
             cx,
         );
-    }
+    })
+}
+
+fn gap_reach(c: &Chrome, tab: &Tab, above: bool) -> AnyElement {
+    let half = (sidebar::row_gap() / 2.0).ceil();
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .h(px(half))
+        .map(|this| {
+            if above {
+                this.top(px(-half))
+            } else {
+                this.bottom(px(-half))
+            }
+        })
+        .on_mouse_down(MouseButton::Left, press(c, tab))
+        .capture_any_mouse_up(pick(c, tab))
+        .on_mouse_up(MouseButton::Left, |_, _, _| {
+            crate::press_telemetry::note_press_released()
+        })
+        .into_any_element()
 }
 
 fn menu(
@@ -1078,8 +1067,6 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
         .flex()
         .items_center()
         .gap(px(TITLE_GAP));
-    let defer_pick =
-        c.layout.peek.is_some() || holds_selection(c, &tab.id) || shows_another_split(c, &tab.id);
     let mut fill = row_look::row_fill(c, active, selected);
     if active
         && crate::sidebar::active_indicator::vertical_gliding_to(
@@ -1110,11 +1097,13 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
                 }),
             )
         })
-        .on_mouse_down(MouseButton::Left, pick(c, tab, defer_pick))
+        .on_mouse_down(MouseButton::Left, press(c, tab))
+        .capture_any_mouse_up(pick(c, tab))
         .on_mouse_up(MouseButton::Left, |_, _, _| {
             crate::press_telemetry::note_press_released()
         })
-        .when(defer_pick, |row| row.on_click(pick_on_click(c, tab)))
+        .child(gap_reach(c, tab, true))
+        .child(gap_reach(c, tab, false))
         .on_mouse_down(MouseButton::Right, menu(c, tab))
         .on_mouse_down(MouseButton::Middle, middle_press(c, tab))
         .on_mouse_up(MouseButton::Middle, middle_release(c, tab))
@@ -1681,7 +1670,6 @@ fn split_pane(
             .into_any_element()
     };
     let pressed = fill.pressed;
-    let defer_pick = c.layout.peek.is_some() || shows_another_split(c, &tab.id);
     let emit = c.emit.clone();
     let id = tab.id.clone();
     let button = TabControl::action(
@@ -1719,8 +1707,8 @@ fn split_pane(
                 row_look::set_hovered(&hover_key, &item, *hovered, redraw, window, cx)
             },
         ))
-        .on_mouse_down(MouseButton::Left, pick(c, tab, defer_pick))
-        .when(defer_pick, |row| row.on_click(pick_on_click(c, tab)))
+        .on_mouse_down(MouseButton::Left, press(c, tab))
+        .capture_any_mouse_up(pick(c, tab))
         .on_mouse_up(MouseButton::Left, |_, _, _| {
             crate::press_telemetry::note_press_released()
         })

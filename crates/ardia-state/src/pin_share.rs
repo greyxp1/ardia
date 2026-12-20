@@ -207,6 +207,11 @@ pub fn is_page_unloaded(s: &BrowserState, id: &TabId) -> bool {
     !live || holder_of(s, id).is_none()
 }
 
+pub fn is_page_asleep(s: &BrowserState, tab: &Tab) -> bool {
+    tab.page.is_asleep()
+        && (!live_pin_keys(&s.tabs).contains(tab.pin_key()) || holder_of(s, &tab.id).is_none())
+}
+
 pub fn is_unloaded_pin(s: &BrowserState, id: &TabId) -> bool {
     is_page_unloaded(s, id) && s.in_pinned_container(id.as_str())
 }
@@ -776,6 +781,23 @@ pub(crate) mod tests {
             Some(crate::ContainerId::new("default-work"));
         assert!(holder_of(&s, &copy).is_none());
         assert!(is_page_unloaded(&s, &copy));
+        assert!(is_page_asleep(&s, &s.tabs[&copy]));
+    }
+
+    #[test]
+    fn a_pinned_copy_sleeps_only_while_no_other_copy_holds_its_page() {
+        let mut s = two_windows();
+        let copy = TabId::new("b");
+        assert_eq!(page(&s, "b"), PageKind::Asleep);
+        assert!(!is_page_asleep(&s, &s.tabs[&copy]));
+        assert!(!is_page_asleep(&s, &s.tabs[&TabId::new("a")]));
+        Arc::make_mut(
+            Arc::make_mut(&mut s.tabs)
+                .get_mut(&TabId::new("a"))
+                .unwrap(),
+        )
+        .page = TabPage::ASLEEP;
+        assert!(is_page_asleep(&s, &s.tabs[&copy]));
     }
 
     #[test]

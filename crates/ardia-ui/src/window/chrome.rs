@@ -296,7 +296,14 @@ fn pinned_line(url: &str) -> String {
 }
 
 impl TabHoverCard {
-    pub fn new(tab: &Tab, favicon: Favicon, icon_side: f32, full_url: bool, p: &Palette) -> Self {
+    pub fn new(
+        state: &BrowserState,
+        tab: &Tab,
+        favicon: Favicon,
+        icon_side: f32,
+        full_url: bool,
+        p: &Palette,
+    ) -> Self {
         TabHoverCard {
             title: tab_title(tab),
             away: crate::sidebar::away_title::away_title(tab),
@@ -306,7 +313,7 @@ impl TabHoverCard {
                 .flatten()
                 .map(pinned_line),
             full_url,
-            sleeping: tab.page.is_asleep(),
+            sleeping: ardia_state::pin_share::is_page_asleep(state, tab),
             favicon,
             icon_side,
             p: *p,
@@ -507,7 +514,14 @@ mod tests {
                 tab.page.kind = ardia_state::model::PageKind::Asleep;
             }
             for full_url in [false, true] {
-                let stock = TabHoverCard::new(&tab, Favicon::NewTab, 16.0, full_url, &p);
+                let stock = TabHoverCard::new(
+                    &BrowserState::default(),
+                    &tab,
+                    Favicon::NewTab,
+                    16.0,
+                    full_url,
+                    &p,
+                );
                 let plain = TabHoverCard::of_page(
                     CardPage {
                         url,
