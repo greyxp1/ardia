@@ -4756,6 +4756,26 @@ mod tests {
     }
 
     #[test]
+    fn back_to_tab_asks_the_app_to_activate_the_source_tab() {
+        let (engine, host, window, profile) = desktop();
+        let tab = open(&engine, window, profile, true);
+        let events = engine.subscribe();
+        send(
+            &host,
+            "bridge",
+            json!({ "event": "activation", "key": key_of(&engine, tab), "reason": "pictureInPicture" }),
+        );
+        assert_eq!(
+            events.drain(),
+            [EngineEvent::ActivationRequested {
+                tab,
+                reason: "pictureInPicture".into(),
+                from_other_app: false,
+            }]
+        );
+    }
+
+    #[test]
     fn bridge_events_decode_the_mac_names_with_desktop_ids() {
         let (engine, host, window, profile) = desktop();
         let tab = open(&engine, window, profile, true);

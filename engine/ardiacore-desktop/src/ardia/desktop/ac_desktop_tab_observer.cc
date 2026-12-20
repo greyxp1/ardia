@@ -17,6 +17,7 @@
 #include "base/time/time.h"
 #include "chrome/browser/ardia/ac_tab_info_shared.h"
 #include "chrome/browser/devtools/devtools_window.h"
+#include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
 #include "chrome/browser/ui/recently_audible_helper.h"
 #include "components/favicon/content/content_favicon_driver.h"
 #include "components/find_in_page/find_notification_details.h"
@@ -41,6 +42,8 @@
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/gfx/geometry/size.h"
 #include "url/origin.h"
+
+extern bool (*g_ardia_linux_activate_contents)(content::WebContents*);
 
 namespace ardia::desktop {
 
@@ -167,6 +170,8 @@ DesktopTabObserver* DesktopTabObserver::Attach(
       }
     };
     DevToolsWindow::ardia_devtools_changed(contents);
+    g_ardia_linux_activate_contents =
+        &DesktopTabObserver::ActivateForPictureInPicture;
     observer->ObserveHelpers();
     if (observer->media_session_sample_.active) {
       observer->UpdateNowPlaying();
@@ -179,6 +184,22 @@ DesktopTabObserver* DesktopTabObserver::Attach(
     }
   }
   return observer;
+}
+
+bool DesktopTabObserver::ActivateForPictureInPicture(
+    content::WebContents* contents) {
+  DesktopTabObserver* observer = contents ? FromWebContents(contents) : nullptr;
+  if (!observer || observer->key_.empty() || !observer->delegate_.send ||
+      PictureInPictureWindowManager::GetInstance()->GetWebContents() !=
+          contents) {
+    return false;
+  }
+  base::DictValue event;
+  event.Set("event", "activation");
+  event.Set("key", observer->key_);
+  event.Set("reason", "pictureInPicture");
+  observer->delegate_.send.Run("bridge", std::move(event));
+  return true;
 }
 
 int DesktopTabObserver::TabIdOf(content::WebContents* contents) {

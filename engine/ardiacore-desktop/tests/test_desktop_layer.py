@@ -61,6 +61,18 @@ class DesktopLayerTests(unittest.TestCase):
         self.assertNotIn('ToggleDevToolsWindow(', calls)
         self.assertIn('tools->CloseWindow();', calls)
 
+    def test_back_to_tab_reaches_both_desktop_hosts(self):
+        patches = REPO / 'engine/patches'
+        name = 'chromium-linux-page-status.patch'
+        self.assertIn(f'chromium {name} linux,win', (patches / 'series').read_text().splitlines())
+        activate = (patches / name).read_text().split('void BrowserWebContentsDelegate::ActivateContents(', 1)[1]
+        activate = activate.split('@@')[0]
+        self.assertLess(activate.index('g_ardia_linux_activate_contents(contents)'), activate.index('return;'))
+        self.assertIn('GetIndexOfWebContents(contents)', activate)
+        observer = (DESKTOP / 'ac_desktop_tab_observer.cc').read_text()
+        self.assertIn('g_ardia_linux_activate_contents =\n        &DesktopTabObserver::ActivateForPictureInPicture;', observer)
+        self.assertIn('event.Set("event", "activation");', observer)
+
     def test_every_source_is_built_exactly_once(self):
         listed = gn_sources((DESKTOP / 'BUILD.gn').read_text())
         self.assertEqual(len(listed), len(set(listed)))

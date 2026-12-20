@@ -108,6 +108,7 @@ class DesktopTabObserver : public content::WebContentsObserver,
   static int TabIdOf(content::WebContents* contents);
   static GURL CommittedPageURL(content::WebContents* contents);
   static double ZoomFactor(content::WebContents* contents);
+  static bool ActivateForPictureInPicture(content::WebContents* contents);
 
   const std::string& key() const { return key_; }
   void ReleaseKey(bool notify_close = false);

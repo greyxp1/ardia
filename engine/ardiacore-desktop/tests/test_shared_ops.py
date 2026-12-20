@@ -3790,10 +3790,13 @@ OBSERVER_TEST_MAIN = r'''
 #include "base/time/time.h"
 #include "base/task/single_thread_task_runner.h"
 #include "chrome/browser/devtools/devtools_window.h"
+#include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
 #include "content/public/browser/media_session.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/gfx/image/image.h"
+
+bool (*g_ardia_linux_activate_contents)(content::WebContents*) = nullptr;
 
 namespace content {
 WebContents::~WebContents() {
@@ -3876,6 +3879,40 @@ void TestDesktopDevToolsLifetime() {
   b.reset();
   expect("b", false);
   DevToolsWindow::windows.clear();
+}
+
+void TestBackToTabAsksTheAppToShowTheSourceTab() {
+  std::vector<SentEvent> sent;
+  DesktopTabObserverDelegate delegate;
+  delegate.send = base::BindRepeating([&](std::string_view topic, base::DictValue payload) {
+    sent.push_back({std::string(topic), std::move(payload)});
+  });
+  auto source = std::make_unique<content::WebContents>(nullptr, 3);
+  auto other = std::make_unique<content::WebContents>(nullptr, 4);
+  auto unbound = std::make_unique<content::WebContents>(nullptr, 5);
+  g_ardia_linux_activate_contents = nullptr;
+  auto* observer = DesktopTabObserver::Attach(source.get(), "source", delegate);
+  DesktopTabObserver::Attach(other.get(), "other", delegate);
+  assert(g_ardia_linux_activate_contents == &DesktopTabObserver::ActivateForPictureInPicture);
+  auto* manager = PictureInPictureWindowManager::GetInstance();
+  manager->active_ = nullptr;
+  assert(!g_ardia_linux_activate_contents(source.get()));
+  manager->active_ = source.get();
+  assert(!g_ardia_linux_activate_contents(other.get()));
+  assert(!g_ardia_linux_activate_contents(unbound.get()));
+  assert(!g_ardia_linux_activate_contents(nullptr));
+  assert(sent.empty());
+  assert(g_ardia_linux_activate_contents(source.get()));
+  assert(sent.size() == 1 && sent.front().topic == "bridge");
+  assert(*sent.front().payload.FindString("event") == "activation");
+  assert(*sent.front().payload.FindString("key") == "source");
+  assert(*sent.front().payload.FindString("reason") == "pictureInPicture");
+  sent.clear();
+  observer->ReleaseKey();
+  sent.clear();
+  assert(!g_ardia_linux_activate_contents(source.get()));
+  assert(sent.empty());
+  manager->active_ = nullptr;
 }
 
 void TestDesktopTabObserverMediaSession() {
@@ -4141,6 +4178,7 @@ void TestMainFrameStartWhileLoadingUpdatesVisibleUrl() {
 
 int main() {
   TestDesktopDevToolsLifetime();
+  TestBackToTabAsksTheAppToShowTheSourceTab();
   TestDesktopTabObserverMediaSession();
   TestFaviconUpdatesIncludeClears();
   TestSubframeLoadsSendNoNavigation();
